@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0e14">
+<title>แปลเสียงสด → ไทย</title>
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#141924; --panel2:#1b2230; --line:#283044;
+    --text:#e8ecf3; --muted:#8a94a8; --accent:#3ddc97; --accent2:#4da3ff;
+    --danger:#ff5d6c; --warn:#ffc04d; --radius:16px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Sukhumvit Set","Noto Sans Thai","Segoe UI",sans-serif}
+  body{padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right))
+       max(16px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+  .wrap{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  h1{font-size:20px;margin:0;font-weight:700}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;
+    background:var(--panel2);color:var(--muted);font-size:14px;white-space:nowrap;max-width:60vw;overflow:hidden;text-overflow:ellipsis}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+  .pill.live .dot{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+  .pill.busy .dot{background:var(--warn)}
+  .pill.err .dot{background:var(--danger)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  label.small{font-size:13px;color:var(--muted)}
+  select,input[type=text],input[type=password],input[type=url]{
+    font-size:17px;color:var(--text);background:var(--panel2);border:1px solid var(--line);
+    border-radius:12px;padding:12px 14px;min-height:50px;outline:none;-webkit-appearance:none;appearance:none}
+  select{padding-right:34px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+    background-position:calc(100% - 18px) 22px,calc(100% - 12px) 22px;background-size:6px 6px;background-repeat:no-repeat}
+  input:focus,select:focus{border-color:var(--accent2)}
+  .grow{flex:1 1 220px;min-width:0}
+  button{font:inherit;font-size:18px;font-weight:700;border:0;border-radius:14px;min-height:58px;padding:0 18px;
+    color:#06120c;background:var(--accent);cursor:pointer;touch-action:manipulation;transition:transform .08s,opacity .2s}
+  button:active{transform:scale(.97)}
+  button:disabled{opacity:.35}
+  button.blue{background:var(--accent2);color:#051120}
+  button.red{background:var(--danger);color:#1a0306}
+  button.ghost{background:var(--panel2);color:var(--text);font-weight:600;font-size:15px;min-height:44px}
+  .big{flex:1 1 160px}
+  .subs{display:grid;gap:12px}
+  .subbox h2{font-size:14px;color:var(--muted);margin:0 0 8px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+  .scroll{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  #tgt{height:38vh;min-height:220px;font-size:var(--fs,26px);line-height:1.5}
+  #src{height:20vh;min-height:120px;font-size:17px;line-height:1.45;color:#b9c2d3}
+  .para{margin:0 0 .45em;white-space:pre-wrap;word-break:break-word}
+  .para:last-child{color:#fff}
+  #src .para:last-child{color:#dfe6f2}
+  .placeholder{color:var(--muted);font-size:16px}
+  .meter{height:8px;background:var(--panel2);border-radius:6px;overflow:hidden;flex:1 1 120px}
+  .meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--warn));transition:width .08s}
+  details summary{cursor:pointer;color:var(--muted);font-size:15px;padding:4px 0}
+  .hint{font-size:13px;color:var(--muted);line-height:1.5;margin:6px 0 0}
+  .toggle{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--text)}
+  .toggle input{width:22px;height:22px}
+  input[type=range]{flex:1 1 120px;accent-color:var(--accent)}
+  .timer{font-variant-numeric:tabular-nums;color:var(--muted);font-size:14px}
+  @media (min-width:820px){ .subs{grid-template-columns:3fr 2fr} #tgt,#src{height:52vh} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🎧 แปลเสียงสด</h1>
+    <span id="status" class="pill"><span class="dot"></span><span id="statusText">พร้อม</span></span>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <div class="grow">
+        <label class="small" for="lang">แปลเป็นภาษา</label><br>
+        <select id="lang" style="width:100%">
+          <option value="th">🇹🇭 ไทย (th)</option>
+          <option value="lo">🇱🇦 ລາວ / ลาว (lo)</option>
+        </select>
+      </div>
+      <div class="row grow" style="gap:8px">
+        <span class="timer" id="timer">00:00</span>
+        <div class="meter" title="ระดับเสียงไมค์"><i id="meter"></i></div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <button id="btnMic" class="big">🎙️ เริ่มโหมดไมค์</button>
+      <button id="btnStop" class="big red" disabled>⏹ หยุด</button>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <input id="url" type="url" class="grow" inputmode="url" autocomplete="off" autocapitalize="off"
+             spellcheck="false" placeholder="วางลิงก์ YouTube / Twitch / คลิป / ไลฟ์">
+      <button id="btnUrl" class="blue big">🔗 เริ่มจากลิงก์</button>
+    </div>
+
+    <details style="margin-top:10px">
+      <summary>⚙️ ตั้งค่า</summary>
+      <div class="row" style="margin-top:8px">
+        <label class="toggle"><input type="checkbox" id="speak" checked> เล่นเสียงแปล</label>
+        <label class="small">ระดับเสียง</label>
+        <input type="range" id="vol" min="0" max="2" step="0.05" value="1">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="small">ขนาดซับ</label>
+        <button class="ghost" id="fsMinus">A−</button>
+        <button class="ghost" id="fsPlus">A+</button>
+        <button class="ghost" id="btnClear">🧹 ล้างซับ</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input id="token" type="password" class="grow" autocomplete="off" placeholder="รหัสเข้าใช้ (ACCESS_TOKEN จาก .env)">
+      </div>
+      <p class="hint">
+        • โหมดไมค์: เปิดเสียงต้นทาง (TikTok / IG / Facebook Live ฯลฯ) จากอีกเครื่องหรือลำโพง แล้วให้เครื่องนี้ฟัง —
+        Safari จะหยุดไมค์ถ้าสลับไปแอปอื่นหรือล็อกจอ<br>
+        • ถ้าเสียงแปลย้อนเข้าไมค์ ให้ใส่หูฟัง หรือปิด “เล่นเสียงแปล” (ดูซับอย่างเดียว)<br>
+        • โหมดลิงก์ใช้ RAM เซิร์ฟเวอร์มากกว่า ใช้ได้ทีละ 1 คน
+      </p>
+    </details>
+  </div>
+
+  <div id="insightMount"></div>
+
+  <div class="subs">
+    <div class="card subbox">
+      <h2><span>ซับแปล (สด)</span><span id="tgtLang">ไทย</span></h2>
+      <div id="tgt" class="scroll"><div class="placeholder">กด “เริ่มโหมดไมค์” หรือวางลิงก์ แล้วคำแปลจะขึ้นที่นี่</div></div>
+    </div>
+    <div class="card subbox">
+      <h2><span>ซับต้นฉบับ</span><span>auto</span></h2>
+      <div id="src" class="scroll"><div class="placeholder">ข้อความต้นฉบับ</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const IN_RATE = 16000, OUT_RATE = 24000, CHUNK_SAMPLES = 1600; // 100 ms
+  const JITTER = 0.18, MAX_AHEAD = 8.0, MAX_PARAS = 40;
+
+  const ui = {
+    status: $("status"), statusText: $("statusText"), lang: $("lang"), url: $("url"),
+    btnMic: $("btnMic"), btnUrl: $("btnUrl"), btnStop: $("btnStop"), meter: $("meter"),
+    timer: $("timer"), tgt: $("tgt"), src: $("src"), tgtLang: $("tgtLang"), speak: $("speak"),
+    vol: $("vol"), token: $("token"),
+  };
+
+  // ---------- persisted settings
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("liveth_" + k); return v === null ? d : v; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("liveth_" + k, v); } catch {} },
+  };
+  ui.lang.value = store.get("lang", "th");
+  ui.token.value = store.get("token", "");
+  ui.speak.checked = store.get("speak", "1") === "1";
+  ui.vol.value = store.get("vol", "1");
+  let fontSize = parseInt(store.get("fs", "26"), 10) || 26;
+  document.documentElement.style.setProperty("--fs", fontSize + "px");
+  const LANG_NAME = { th: "ไทย", lo: "ລາວ" };
+  ui.tgtLang.textContent = LANG_NAME[ui.lang.value];
+
+  // ---------- state
+  let ctx = null, gainOut = null;
+  let ws = null, mode = null, running = false, userStopped = false;
+  let mic = null;            // {stream, source, node, sink}
+  let nextTime = 0, playing = new Set();
+  let wakeLock = null, t0 = 0, timerId = 0;
+
+  function setStatus(text, kind = "") {
+    ui.statusText.textContent = text;
+    ui.status.className = "pill " + kind;
+  }
+
+  function setRunning(on) {
+    running = on;
+    if (window.LiveInsights) window.LiveInsights.onRunning(on);
+    ui.btnMic.disabled = on;
+    ui.btnUrl.disabled = on;
+    ui.btnStop.disabled = !on;
+    clearInterval(timerId);
+    if (on) {
+      t0 = Date.now();
+      timerId = setInterval(() => {
+        const s = Math.floor((Date.now() - t0) / 1000);
+        ui.timer.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      }, 1000);
+    }
+  }
+
+  // ---------- audio context (ต้องสร้างใน user gesture บน iOS)
+  async function ensureAudio() {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC({ latencyHint: "interactive" });
+      gainOut = ctx.createGain();
+      gainOut.gain.value = ui.speak.checked ? parseFloat(ui.vol.value) : 0;
+      gainOut.connect(ctx.destination);
+      window.__liveAudioCtx = ctx;
+    }
+    if (ctx.state !== "running") await ctx.resume();
+    // ปลดล็อกลำโพง iOS ด้วย buffer เงียบสั้น ๆ
+    const b = ctx.createBuffer(1, 1, ctx.sampleRate);
+    const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
+  }
+
+  // ---------- player: PCM16 24 kHz + jitter buffer
+  function playPcm16(buf) {
+    if (!ctx || !gainOut || buf.byteLength < 2) return;
+    const n = buf.byteLength >> 1;
+    const view = new DataView(buf, 0, n * 2);
+    const ab = ctx.createBuffer(1, n, OUT_RATE);
+    const ch = ab.getChannelData(0);
+    for (let i = 0; i < n; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+    const now = ctx.currentTime;
+    if (nextTime < now + 0.02) nextTime = now + JITTER + ((window.LiveInsights && window.LiveInsights.onSpeechStart(ctx, now - nextTime)) || 0);        // ว่าง/สะดุด: เริ่มใหม่พร้อมกันชน
+    if (nextTime - now > MAX_AHEAD) {                           // ดีเลย์สะสมเกิน: ตัดคิวทิ้ง
+      flushPlayer();
+      nextTime = now + JITTER;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = ab;
+    src.connect(gainOut);
+    src.start(nextTime);
+    nextTime += ab.duration;
+    playing.add(src);
+    src.onended = () => playing.delete(src);
+  }
+
+  function flushPlayer() {
+    for (const s of playing) { try { s.stop(); } catch {} }
+    playing.clear();
+    nextTime = 0;
+  }
+
+  // ---------- mic: AudioWorklet downsample -> Int16 16 kHz, 100 ms chunks
+  const WORKLET_SRC = `
+    class Down16 extends AudioWorkletProcessor {
+      constructor() { super(); this.ratio = sampleRate / ${IN_RATE}; this.pos = 0; this.acc = 0; this.cnt = 0;
+        this.out = new Int16Array(${CHUNK_SAMPLES}); this.i = 0; }
+      process(inputs) {
+        const ch = inputs[0] && inputs[0][0];
+        if (!ch) return true;
+        for (let k = 0; k < ch.length; k++) {
+          this.acc += ch[k]; this.cnt++; this.pos += 1;
+          if (this.pos >= this.ratio) {
+            this.pos -= this.ratio;
+            let s = this.acc / this.cnt; this.acc = 0; this.cnt = 0;
+            s = s > 1 ? 1 : (s < -1 ? -1 : s);
+            this.out[this.i++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+            if (this.i === this.out.length) {
+              this.port.postMessage(this.out.buffer, [this.out.buffer]);
+              this.out = new Int16Array(${CHUNK_SAMPLES}); this.i = 0;
+            }
+          }
+        }
+        return true;
+      }
+    }
+    registerProcessor("down16", Down16);`;
+
+  function makeScriptProcessorFallback(source, onChunk) {
+    const node = ctx.createScriptProcessor(4096, 1, 1);
+    const ratio = ctx.sampleRate / IN_RATE;
+    let pos = 0, acc = 0, cnt = 0, out = new Int16Array(CHUNK_SAMPLES), i = 0;
+    node.onaudioprocess = (e) => {
+      const ch = e.inputBuffer.getChannelData(0);
+      for (let k = 0; k < ch.length; k++) {
+        acc += ch[k]; cnt++; pos += 1;
+        if (pos >= ratio) {
+          pos -= ratio;
+          let s = acc / cnt; acc = 0; cnt = 0;
+          s = s > 1 ? 1 : (s < -1 ? -1 : s);
+          out[i++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+          if (i === out.length) { onChunk(out.buffer); out = new Int16Array(CHUNK_SAMPLES); i = 0; }
+        }
+      }
+    };
+    source.connect(node);
+    return node;
+  }
+
+  function onMicChunk(buf) {
+    // ระดับเสียง (RMS) สำหรับแถบมิเตอร์
+    const a = new Int16Array(buf);
+    let sum = 0;
+    for (let k = 0; k < a.length; k += 8) sum += a[k] * a[k];
+    const rms = Math.sqrt(sum / (a.length / 8)) / 32768;
+    ui.meter.style.width = Math.min(100, rms * 400) + "%";
+    if (ws && ws.readyState === 1 && ws.bufferedAmount < 64000) ws.send(buf); // เน็ตช้า: ทิ้งก้อน ไม่ให้ดีเลย์สะสม
+  }
+
+  async function startMic() {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      video: false,
+    });
+    const source = ctx.createMediaStreamSource(stream);
+    const sink = ctx.createGain(); sink.gain.value = 0; sink.connect(ctx.destination);
+    let node;
+    try {
+      if (!ctx.audioWorklet) throw new Error("no worklet");
+      const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "application/javascript" }));
+      await ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      node = new AudioWorkletNode(ctx, "down16", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+      node.port.onmessage = (e) => onMicChunk(e.data);
+      source.connect(node);
+    } catch (e) {
+      node = makeScriptProcessorFallback(source, onMicChunk);
+    }
+    node.connect(sink);
+    mic = { stream, source, node, sink };
+    stream.getAudioTracks()[0].addEventListener("ended", () => {
+      if (running) { setStatus("ไมค์ถูกปิด (สลับแอป/ล็อกจอ?)", "err"); stop(false); }
+    });
+  }
+
+  function stopMic() {
+    if (!mic) return;
+    try { mic.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    try { mic.source.disconnect(); } catch {}
+    try { mic.node.disconnect(); if (mic.node.port) mic.node.port.onmessage = null; } catch {}
+    try { mic.sink.disconnect(); } catch {}
+    mic = null;
+    ui.meter.style.width = "0%";
+  }
+
+  // ---------- subtitles
+  const subState = { tgt: { el: ui.tgt, cur: null }, src: { el: ui.src, cur: null } };
+  function newPara(which) {
+    const s = subState[which];
+    const ph = s.el.querySelector(".placeholder"); if (ph) ph.remove();
+    const p = document.createElement("p"); p.className = "para";
+    s.el.appendChild(p); s.cur = p;
+    while (s.el.children.length > MAX_PARAS) s.el.removeChild(s.el.firstChild);
+    return p;
+  }
+  function appendSub(which, text) {
+    const s = subState[which];
+    const el = s.el;
+    const stick = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    let p = s.cur || newPara(which);
+    if (p.textContent.length > 220 && /[\s.!?。…ๆ]$/.test(p.textContent)) p = newPara(which);
+    p.textContent += text;
+    if (window.LiveInsights) window.LiveInsights.onText(which, text);
+    if (stick) el.scrollTop = el.scrollHeight;
+  }
+  function breakSubs() { subState.tgt.cur = null; subState.src.cur = null; }
+  function clearSubs() {
+    ui.tgt.innerHTML = ""; ui.src.innerHTML = ""; breakSubs();
+  }
+
+  // ---------- websocket
+  function wsUrl(m) {
+    const p = new URLSearchParams({ mode: m, lang: ui.lang.value });
+    if (m === "url") p.set("url", ui.url.value.trim());
+    if (ui.token.value) p.set("token", ui.token.value);
+    return (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?" + p.toString();
+  }
+
+  function openSocket(m) {
+    return new Promise((resolve, reject) => {
+      const sock = new WebSocket(wsUrl(m));
+      sock.binaryType = "arraybuffer";
+      let opened = false;
+      sock.onopen = () => { opened = true; resolve(sock); };
+      sock.onerror = () => { if (!opened) reject(new Error("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้")); };
+      sock.onmessage = (ev) => {
+        if (typeof ev.data !== "string") { if (ui.speak.checked) playPcm16(ev.data); return; }
+        let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+        handleMsg(msg);
+      };
+      sock.onclose = () => {
+        if (ws === sock) {
+          ws = null;
+          if (running) {
+            stop(false);
+            if (!userStopped && !ui.status.classList.contains("err") && ui.statusText.textContent !== "หยุดแล้ว")
+              setStatus("การเชื่อมต่อปิดแล้ว", "err");
+          }
+        }
+      };
+    });
+  }
+
+  function handleMsg(msg) {
+    switch (msg.type) {
+      case "src": appendSub("src", msg.text); break;
+      case "tgt": appendSub("tgt", msg.text); break;
+      case "turn": breakSubs(); break;
+      case "error": setStatus("⚠️ " + msg.msg, "err"); break;
+      case "status": {
+        const kind = msg.state === "live" || msg.state === "streaming" ? "live"
+          : (msg.state === "stopped" || msg.state === "idle") ? "" : "busy";
+        if (msg.state !== "stopped" || !ui.status.classList.contains("err")) setStatus(msg.msg || msg.state, kind);
+        break;
+      }
+    }
+  }
+
+  // ---------- start / stop
+  async function start(m) {
+    if (running) return;
+    if (m === "url" && !/^https?:\/\//i.test(ui.url.value.trim())) {
+      setStatus("วางลิงก์ที่ขึ้นต้นด้วย http/https ก่อน", "err"); return;
+    }
+    userStopped = false; mode = m;
+    setRunning(true);
+    setStatus("กำลังเริ่ม…", "busy");
+    try {
+      await ensureAudio();
+      if (m === "mic") await startMic();
+      ws = await openSocket(m);
+      breakSubs();
+      try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+    } catch (e) {
+      const msg = e && e.name === "NotAllowedError" ? "ไม่ได้รับสิทธิ์ไมโครโฟน (ต้องเปิดผ่าน HTTPS และกดอนุญาต)" : (e.message || String(e));
+      setStatus("⚠️ " + msg, "err");
+      stop(false);
+    }
+  }
+
+  function stop(byUser = true) {
+    userStopped = byUser || userStopped;
+    if (ws) {
+      try { if (ws.readyState === 1) ws.send(JSON.stringify({ type: "stop" })); } catch {}
+      const s = ws; ws = null;
+      setTimeout(() => { try { s.close(1000); } catch {} }, 150);
+    }
+    stopMic();
+    flushPlayer();
+    if (wakeLock) { try { wakeLock.release(); } catch {} wakeLock = null; }
+    setRunning(false);
+    if (byUser) setStatus("หยุดแล้ว");
+  }
+
+  // ---------- events
+  ui.btnMic.addEventListener("click", () => start("mic"));
+  ui.btnUrl.addEventListener("click", () => start("url"));
+  ui.btnStop.addEventListener("click", () => stop(true));
+  ui.url.addEventListener("keydown", (e) => { if (e.key === "Enter") start("url"); });
+  ui.lang.addEventListener("change", () => {
+    store.set("lang", ui.lang.value);
+    ui.tgtLang.textContent = LANG_NAME[ui.lang.value];
+    if (running) { const m = mode; stop(true); setTimeout(() => start(m), 400); } // สลับภาษา = เปิด session ใหม่
+  });
+  ui.token.addEventListener("change", () => store.set("token", ui.token.value));
+  ui.speak.addEventListener("change", () => {
+    store.set("speak", ui.speak.checked ? "1" : "0");
+    if (gainOut) gainOut.gain.value = ui.speak.checked ? parseFloat(ui.vol.value) : 0;
+    if (!ui.speak.checked) flushPlayer();
+  });
+  ui.vol.addEventListener("input", () => {
+    store.set("vol", ui.vol.value);
+    if (gainOut && ui.speak.checked) gainOut.gain.value = parseFloat(ui.vol.value);
+  });
+  $("fsPlus").addEventListener("click", () => { fontSize = Math.min(48, fontSize + 2); applyFs(); });
+  $("fsMinus").addEventListener("click", () => { fontSize = Math.max(16, fontSize - 2); applyFs(); });
+  $("btnClear").addEventListener("click", clearSubs);
+  function applyFs() { document.documentElement.style.setProperty("--fs", fontSize + "px"); store.set("fs", String(fontSize)); }
+
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "visible" && running) {
+      try { if (ctx && ctx.state !== "running") await ctx.resume(); } catch {}
+      try { if (navigator.wakeLock && !wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+    }
+  });
+  window.addEventListener("pagehide", () => stop(true));
+
+  // แจ้งเตือนถ้าไม่ได้เปิดผ่าน HTTPS (Safari ไม่ให้ใช้ไมค์)
+  if (!window.isSecureContext) setStatus("ต้องเปิดผ่าน HTTPS (cloudflared) ถึงจะใช้ไมค์ได้", "err");
+  fetch("/health").then((r) => r.json()).then((h) => {
+    if (!h.ok) setStatus("เซิร์ฟเวอร์ยังตั้งค่าไม่ครบ (ดู log)", "err");
+    if (h.token_required && !ui.token.value) document.querySelector("details").open = true;
+  }).catch(() => {});
+})();
+</script>
+<script src="/insights.js"></script>
+</body>
+</html>
