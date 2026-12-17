@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # live-th setup — ติดตั้งแบบแยกขาดจากโปรเจกต์อื่น (โฟลเดอร์ + venv + พอร์ตของตัวเอง)
-# ไม่แตะ xauusd-v3: ไม่ apt upgrade, ไม่ใช้ pip ระบบ, ไม่ restart service อื่น
+# ไม่แตะ โปรเจกต์อื่น: ไม่ apt upgrade, ไม่ใช้ pip ระบบ, ไม่ restart service อื่น
 # ใช้:  bash setup.sh            (ติดตั้งพื้นฐาน)
 #       INSTALL_DENO=1 bash setup.sh   (เพิ่ม Deno ให้ yt-dlp ดึง YouTube ได้ครบ)
 set -euo pipefail

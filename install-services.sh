@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # (ทางเลือก) รันเป็น systemd service พร้อม "เพดาน" RAM/CPU — แอปนี้ใช้เกินเพดานไม่ได้
-# ถ้าเกิน kernel จะฆ่าเฉพาะใน live-th เท่านั้น xauusd-v3 ไม่โดน
+# ถ้าเกิน kernel จะฆ่าเฉพาะใน live-th เท่านั้น โปรเจกต์อื่น ไม่โดน
 # ใช้:  sudo bash install-services.sh        ถอน: sudo bash install-services.sh remove
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "ต้องรันด้วย sudo"; exit 1; }
