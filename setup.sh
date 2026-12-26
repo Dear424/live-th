@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # live-th setup — ติดตั้งแบบแยกขาดจากโปรเจกต์อื่น (โฟลเดอร์ + venv + พอร์ตของตัวเอง)
-# ไม่แตะ โปรเจกต์อื่น: ไม่ apt upgrade, ไม่ใช้ pip ระบบ, ไม่ restart service อื่น
-# ใช้:  bash setup.sh            (ติดตั้งพื้นฐาน)
-#       INSTALL_DENO=1 bash setup.sh   (เพิ่ม Deno ให้ yt-dlp ดึง YouTube ได้ครบ)
+# ไม่แตะโปรเจกต์อื่น: ไม่ apt upgrade, ไม่ใช้ pip ระบบ, ไม่ restart service อื่น
+# ใช้:  bash setup.sh
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +20,7 @@ fi
 
 echo "== 1) apt (ติดตั้งเฉพาะแพ็กเกจที่ขาด ไม่ upgrade ระบบ) =="
 NEED=()
-for p in python3-venv python3-pip ffmpeg curl ca-certificates unzip; do
+for p in python3-venv python3-pip curl ca-certificates; do
   dpkg -s "$p" >/dev/null 2>&1 || NEED+=("$p")
 done
 if [ "${#NEED[@]}" -gt 0 ]; then
@@ -55,23 +54,6 @@ ok = hasattr(types, "TranslationConfig")
 print("google-genai", g.__version__, "| TranslationConfig:", "OK" if ok else "ไม่มี — ต้องอัปเดต")
 PY
 
-if [ "${INSTALL_DENO:-0}" = "1" ]; then
-  echo "== 3b) Deno (JS runtime ที่ yt-dlp ต้องใช้กับ YouTube) =="
-  if [ -x "$HOME/.deno/bin/deno" ] || command -v deno >/dev/null 2>&1; then
-    echo "มี deno อยู่แล้ว"
-  else
-    case "$(dpkg --print-architecture)" in
-      arm64) DARCH=aarch64 ;; *) DARCH=x86_64 ;;
-    esac
-    mkdir -p "$HOME/.deno/bin"
-    curl -fL --retry 3 -o /tmp/deno.zip \
-      "https://github.com/denoland/deno/releases/latest/download/deno-${DARCH}-unknown-linux-gnu.zip"
-    unzip -o -q /tmp/deno.zip -d "$HOME/.deno/bin" && rm -f /tmp/deno.zip
-    chmod +x "$HOME/.deno/bin/deno"
-    "$HOME/.deno/bin/deno" --version | head -1
-  fi
-fi
-
 echo "== 4) .env =="
 if [ ! -f "$APP_DIR/.env" ]; then
   cp "$APP_DIR/env.example" "$APP_DIR/.env"
@@ -88,10 +70,10 @@ if [ ! -f "$APP_DIR/.env" ]; then
 else
   echo ".env มีอยู่แล้ว (ไม่เขียนทับ)"
 fi
+git -C "$APP_DIR" config core.fileMode false 2>/dev/null || true
 chmod +x "$APP_DIR"/*.sh
 
 echo
 echo "✅ เสร็จ ขั้นต่อไป:"
 echo "   1) nano $APP_DIR/.env   แล้วใส่ GEMINI_API_KEY"
-echo "   2) bash $APP_DIR/run.sh      (หน้าต่างที่ 1)"
-echo "   3) bash $APP_DIR/tunnel.sh   (หน้าต่างที่ 2) แล้วเปิดลิงก์ https://....trycloudflare.com บน iPad/iPhone"
+echo "   2) sudo bash $APP_DIR/install-services.sh   แล้วเปิดลิงก์ https://....trycloudflare.com บน iPad/iPhone"

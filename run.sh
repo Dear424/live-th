@@ -13,7 +13,6 @@ if ss -ltn "( sport = :$PORT )" | grep -q LISTEN; then
 fi
 free -h | head -2
 echo "▶ live-th ที่ http://127.0.0.1:$PORT  (nice 5, worker เดียว)"
-export PATH="$HOME/.deno/bin:$PATH"
 exec nice -n 5 "$APP_DIR/.venv/bin/uvicorn" server:app \
   --host 127.0.0.1 --port "$PORT" --workers 1 \
   --no-access-log --ws-max-size 65536 --timeout-graceful-shutdown 5

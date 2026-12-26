@@ -6,7 +6,6 @@ set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "ต้องรันด้วย sudo"; exit 1; }
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_USER="${SUDO_USER:-$(stat -c %U "$APP_DIR")}"
-RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
 
 if [ "${1:-}" = "remove" ]; then
   systemctl disable --now live-th-tunnel.service live-th.service 2>/dev/null || true
@@ -24,11 +23,11 @@ Wants=network-online.target
 [Service]
 User=$RUN_USER
 WorkingDirectory=$APP_DIR
-Environment=PATH=$RUN_HOME/.deno/bin:$APP_DIR/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=$APP_DIR/.venv/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$APP_DIR/.venv/bin/python $APP_DIR/server.py
 Restart=on-failure
 RestartSec=5
-# ---- เพดานทรัพยากร (รวม ffmpeg / yt-dlp / deno ที่เป็น process ลูก) ----
+# ---- เพดานทรัพยากร ----
 MemoryHigh=280M
 MemoryMax=350M
 MemorySwapMax=256M

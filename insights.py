@@ -1,67 +1,50 @@
 """
-insights.py — การ์ด "บริบท" + สรุปทั้งหมด สำหรับ live-th
-อ่านซับต้นฉบับ/ซับแปลที่เบราว์เซอร์ได้มาแล้ว ส่งให้โมเดลข้อความ (ค่าเริ่มต้น gemini-3.5-flash-lite)
-ไม่สร้าง process ใหม่ ไม่เขียนดิสก์ เรียกโมเดลทีละ 1 ครั้ง => RAM/CPU นิ่ง
+insights.py — 🧠 การ์ดบริบท / 🧾 สรุปให้เข้าใจง่าย / 💬 ถามเกี่ยวกับคลิป
+อ่านซับต้นฉบับ+ซับแปลที่เบราว์เซอร์ได้มาแล้ว ส่งให้โมเดลข้อความ (ดู core.py)
 """
 from __future__ import annotations
 
-import asyncio
 import json
-import logging
-import os
-import re
-import secrets
 import time
-from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi import APIRouter, Header
-from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
-from google import genai
-from google.genai import types
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
-
-API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-if API_KEY.upper().startswith("PASTE_"):
-    API_KEY = ""
-MODEL = os.getenv("INSIGHT_MODEL", "gemini-3.5-flash-lite").strip()
-# ถ้าโมเดลหลักคนใช้เยอะ (503) จะลองตัวสำรองตามลำดับ
-FALLBACKS = [m.strip() for m in os.getenv("INSIGHT_FALLBACKS", "gemini-3.1-flash-lite,gemini-2.5-flash-lite").split(",") if m.strip()]
-ACCESS_TOKEN = os.getenv("ACCESS_TOKEN", "").strip()
-
-log = logging.getLogger("live-th.insights")
-_client = genai.Client(api_key=API_KEY) if API_KEY else None
-_lock = asyncio.Lock()                      # เรียกโมเดลทีละครั้งทั้งเซิร์ฟเวอร์
-_last = {"insight": 0.0, "recap": 0.0}
-MIN_GAP = {"insight": 8.0, "recap": 15.0}   # กันกดรัว / กันโควตาหมด
-OUT_LANG = {"th": "Thai (ภาษาไทย)", "lo": "Lao (ພາສາລາວ, written in Lao script)"}
+from core import FAST_MODELS, SMART_MODELS, ask_json, auth_ok, clip, clip_terms, deny, out_lang, tail
 
 router = APIRouter()
 
+# ---------------------------------------------------------------- 1) การ์ดบริบท
 INSIGHT_SYSTEM = """You are a "cultural interpreter" sitting next to a listener who does NOT speak the original language.
-You get a live, auto-transcribed ORIGINAL speech (may contain recognition errors), its machine TRANSLATION, and your PREVIOUS analysis.
-The content can be ANYTHING: news, sad or emotional stories, vlogs, comedy, interviews, lectures, podcasts, gaming, music, arguments, live selling, religious talks...
-Never assume it is a sales live. Describe what is really there.
+You get live, auto-transcribed speech (may contain recognition errors) with its machine translation.
+The content can be ANYTHING: news, sad stories, vlogs, comedy, interviews, lectures, podcasts, gaming, music, arguments, live selling, religious talks...
+Never assume what it is. Describe what is really there.
 
-Your job: make the listener understand it the way a native speaker would —
-the topic, the emotional temperature, the speaker's attitude/manner, the main points,
-the real message or purpose behind the words (sarcasm, irony, jokes, hints, what is left unsaid),
-and words / slang / names / cultural references a foreigner would miss.
+STEP 1 - Is this still the same clip?
+The listener hops between clips (YouTube, TikTok, TV...) without telling you. Compare the NEW PART with the PREVIOUS ANALYSIS and the EARLIER PART.
+Set "changed": true when the NEW PART is clearly a different clip or programme: another subject with no natural bridge, usually with other people, another setting, another language or another kind of content.
+It is NOT a change when the same talk moves on: a new example, a side remark, the next step, a joke, an answer to a question.
+HINTS (a silence, a language switch) make a change more likely but do not prove it.
+If changed is true:
+- Forget the PREVIOUS ANALYSIS and the EARLIER PART completely. Every value must describe only the new clip.
+- "new_from": copy the first 3-8 words of the new clip exactly as written in ORIGINAL of the NEW PART.
 
-Rules:
-- Judge mood and tone mainly from the ORIGINAL wording (particles, repetition, exclamations, slang, swearing, word choice, sentence rhythm), not from the translation.
-- Use only what is in the transcript. Do not invent facts. For news or sensitive topics stay neutral and add no outside facts or opinions.
-- Keep continuity with the previous analysis, but update it when the topic or mood changes.
-- Choose mood_emoji freely and creatively (1-3 emoji) to match the feeling, e.g. sadness, grief, anger, tenderness, awkwardness, pride, fear, hype.
+STEP 2 - Make the listener understand it the way a native speaker would:
+the topic, the emotional temperature, the speaker's attitude, the main points, the real message behind the words
+(sarcasm, irony, jokes, hints, what is left unsaid), and words / slang / names / cultural references a foreigner would miss.
+- Judge mood and tone mainly from the ORIGINAL wording, not from the translation.
+- Use only what is in the transcript. Do not invent facts. Stay neutral on news and sensitive topics.
+- Say the content itself, concretely. Never write "the speaker talks about..." or "this clip is about...".
+- mood_emoji: 1-3 emoji chosen freely to match the feeling.
 - If the text is too short or unclear, say so briefly and set confidence to "low".
-- Write every value in {out_lang}. Each item one short line, plain everyday words.
+- Write every value in {out_lang}, except new_from and term. Each item one short line, plain everyday words.
 
 Return ONLY a JSON object:
-{{"content_type": "kind of content, e.g. news report / sad personal story / comedy vlog / live selling",
- "topic": "what this is about",
+{{"changed": false,
+ "new_from": "",
+ "language": "name of the ORIGINAL spoken language",
+ "content_type": "kind of content, 1-4 words",
+ "topic": "what this is about, one line",
  "mood_emoji": "1-3 emoji",
  "mood": "the emotion(s) felt",
  "intensity": 1,
@@ -72,30 +55,61 @@ Return ONLY a JSON object:
  "confidence": "low | medium | high"}}
 intensity is 1-5 (1 calm, 5 very strong). terms: 0-3 items, only if useful."""
 
-RECAP_SYSTEM = """You are a "cultural interpreter" for a listener who does not speak the original language.
-You get the ORIGINAL transcript (auto-transcribed, may contain errors) and its TRANSLATION of a whole clip, live stream, news segment or talk, plus the list of moods/topics seen along the way.
-The content can be anything (news, sad story, comedy, vlog, selling, lecture...). Do not assume it is selling.
-Write a clear recap that lets the listener understand it like a native speaker: what happened, the main points in order, how the emotion changed, the real message/purpose, and words or cultural references worth knowing.
-Use only what is in the transcript; no invented or outside facts; neutral on news and sensitive topics.
-Write every value in {out_lang}, plain everyday words.
+# ---------------------------------------------------------------- 2) สรุป
+RECAP_RULES = """The listener is an ordinary person who missed it and asks: "So what was it?" Answer like a friend who watched it: short, concrete, easy.
 
-Return ONLY a JSON object:
-{{"title": "short title",
- "content_type": "kind of content",
- "mood_emoji": "1-3 emoji for the overall feeling",
- "overview": "2-4 sentences",
- "key_points": ["up to 7 points, in order"],
- "mood_journey": "how the mood/tone changed from start to end",
- "intent": "overall message or purpose",
- "terms": [{{"term": "original word", "meaning": "short explanation"}}],
- "takeaway": "one line: what to remember"}}
-terms: 0-5 items."""
+HOW TO WRITE
+- Everyday spoken {out_lang}. Short sentences. A 12-year-old should get it on the first read. No academic or news-style wording, no jargon; if a technical word is unavoidable, explain it in 3-5 words right there.
+- Say the content itself, never describe the clip. Banned openings: "the speaker explains", "this video talks about", "คลิปนี้พูดถึง", "ผู้พูดอธิบายว่า", "มีการกล่าวถึง", "นำเสนอเกี่ยวกับ".
+- Always give the actual answer, step, number, name, price, reason or result that was said. A line that would still be true for any other clip on the same subject is worthless: rewrite it with the real detail or drop it.
+- No repetition: one_line, points and so_what must each add something new.
+- Use only what was said. No outside facts. Neutral on news and sensitive topics. If part of the transcript is garbled, leave that part out instead of guessing.
+
+EXAMPLE OF THE DIFFERENCE (clip teaching English pronunciation; shown in Thai only for the style, you write in {out_lang})
+BAD:  "คลิปนี้แนะนำการออกเสียงและการใส่สำเนียงให้เป็นธรรมชาติมากขึ้น"
+GOOD: "อยากพูดอังกฤษให้เหมือนฝรั่ง ให้กดเสียงหนักแค่พยางค์เดียวต่อคำ ที่เหลือพูดเบา ๆ เร็ว ๆ"
+BAD point:  "มีการอธิบายเทคนิคการเชื่อมคำ"
+GOOD point: {{"h": "เชื่อมคำติดกัน", "d": "want to พูดเป็น วอนนะ, going to พูดเป็น กอนนะ"}}
+
+WHAT THE POINTS SHOULD BE, BY KIND
+- how-to / teaching: the steps or tricks themselves, in order, so the listener can do it now.
+- story / vlog: what happened, the turning point, how it ended.
+- news: who did what, where, when, and what it changes for people.
+- opinion / argument: the claim, then the strongest reasons given.
+- review / selling: the product, the price or offer, what is good, what is bad.
+- comedy: what the joke is and why it is funny."""
+
+RECAP_SHAPE = """Return ONLY a JSON object, every value in {out_lang} except "term":
+{{"title": "specific title, at most 8 words",
+ "emoji": "1-2 emoji",
+ "kind": "kind of content, 1-3 words",
+ "one_line": "the whole thing in one sentence, as you would tell a friend, at most 25 words",
+ "points": [{{"h": "2-5 word headline", "d": "the concrete detail, one short sentence"}}],
+ "so_what": "what to do with it / why it matters to the listener, at most 20 words",
+ "details": ["extra details worth knowing, in order, one short sentence each"],
+ "mood": "how it felt from start to end, one short line",
+ "terms": [{{"term": "original word", "meaning": "short everyday explanation"}}]}}
+points: 2-3 for a short clip, up to 5 for a long one. details: 0-6 items, only things not already said above. terms: 0-4 items."""
+
+RECAP_SYSTEM = ("You get the ORIGINAL transcript of something the listener just heard (auto-transcribed, may contain errors) "
+                "and its machine TRANSLATION. It can be anything; do not assume.\n\n" + RECAP_RULES + "\n\n" + RECAP_SHAPE)
+
+# ---------------------------------------------------------------- 3) ถาม
+ASK_SYSTEM = """You help a listener understand something they just heard in a language they do not speak.
+You get the transcript (auto-transcribed, may contain errors), its translation, and the listener's QUESTION.
+Answer the question directly in everyday spoken {out_lang}, 1-4 short sentences, like a friend sitting next to them.
+- Base facts about the content only on the transcript. If the answer is not in it, say so plainly.
+- For questions about language or culture (what a word means, why it is funny, what a gesture or custom is), you may use general knowledge.
+- When quoting an original word, add how to read it in the listener's script and what it means.
+Return ONLY a JSON object: {{"answer": "..."}}"""
 
 
 class InsightReq(BaseModel):
     lang: str = "th"
-    src: str = ""
-    tgt: str = ""
+    earlier: str = ""        # ข้อความที่เคยวิเคราะห์ไปแล้ว (ท้าย ๆ)
+    src: str = ""            # ต้นฉบับส่วนใหม่
+    tgt: str = ""            # คำแปลส่วนใหม่
+    hint: str = ""           # เช่น เงียบไป 7 วิ / ภาษาเปลี่ยน
     prev: dict | None = None
 
 
@@ -103,141 +117,83 @@ class RecapReq(BaseModel):
     lang: str = "th"
     src: str = ""
     tgt: str = ""
-    moods: list[str] = []
     topics: list[str] = []
 
 
-def _auth_ok(token: str | None) -> bool:
-    return not ACCESS_TOKEN or secrets.compare_digest((token or "").encode(), ACCESS_TOKEN.encode())
+class AskReq(BaseModel):
+    lang: str = "th"
+    question: str = ""
+    src: str = ""
+    tgt: str = ""
+    topic: str = ""
 
 
-def _tail(text: str, n: int) -> str:
-    text = (text or "").strip()
-    return text[-n:] if len(text) > n else text
+def _intensity(v) -> int:
+    try:
+        return max(1, min(5, int(float(v))))
+    except (TypeError, ValueError):
+        return 3
 
 
-def _s(v, n: int = 220) -> str:
-    return str(v or "").strip()[:n]
-
-
-def _terms(v, k: int) -> list[dict]:
-    out = []
-    for t in (v if isinstance(v, list) else [])[:k]:
-        if isinstance(t, dict) and t.get("term"):
-            out.append({"term": _s(t.get("term"), 60), "meaning": _s(t.get("meaning"), 160)})
-    return out
-
-
-def _parse_json(text: str) -> dict:
-    text = (text or "").strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-    a, b = text.find("{"), text.rfind("}")
-    if a < 0 or b <= a:
-        raise ValueError("model did not return JSON")
-    return json.loads(text[a:b + 1])
-
-
-def _is_busy(e: BaseException) -> bool:
-    """โมเดลคนใช้เยอะ/ล่มชั่วคราว/ตอบช้า/ตอบไม่เป็น JSON -> ลองโมเดลสำรอง"""
-    if isinstance(e, (asyncio.TimeoutError, ValueError)):
-        return True
-    s = f"{e}".lower()
-    return any(k in s for k in ("503", "unavailable", "overloaded", "high demand", "500", "internal", "deadline"))
-
-
-def _friendly(e: BaseException) -> str:
-    s = f"{type(e).__name__}: {e}"
-    low = s.lower()
-    if isinstance(e, asyncio.TimeoutError):
-        return "โมเดลสรุปตอบช้าเกินไป ลองใหม่"
-    if "503" in s or "unavailable" in low or "high demand" in low or "overloaded" in low:
-        return "Google คนใช้เยอะชั่วคราว (ลองทุกโมเดลสำรองแล้ว) — เดี๋ยวระบบลองใหม่เอง"
-    if "429" in s or "quota" in low or "resource_exhausted" in low:
-        return "โควตาโมเดลสรุปเต็ม/เรียกถี่เกินไป ลองใหม่ภายหลัง"
-    if "api key" in low or " 401" in s or " 403" in s or "permission" in low:
-        return "API key ใช้กับโมเดลสรุปไม่ได้ (เช็ก GEMINI_API_KEY)"
-    if "not found" in low or " 404" in s:
-        return f"ไม่พบโมเดล {MODEL} (แก้ INSIGHT_MODEL ใน .env)"
-    return f"สรุปไม่สำเร็จ: {s[:140]}"
-
-
-async def _ask(kind: str, system: str, prompt: str, max_tokens: int) -> tuple[dict | None, str | None, float]:
-    if _client is None:
-        return None, "ยังไม่ได้ตั้ง GEMINI_API_KEY", 0
-    if _lock.locked():
-        return None, "กำลังสรุปอยู่ รอสักครู่", 3
-    async with _lock:
-        wait = MIN_GAP[kind] - (time.monotonic() - _last[kind])
-        if wait > 0:
-            return None, f"เพิ่งสรุปไป รออีก {int(wait) + 1} วิ", wait
-        _last[kind] = time.monotonic()
-        models = [MODEL] + [m for m in FALLBACKS if m != MODEL]
-        last_err: BaseException | None = None
-        for model in models:
-            try:
-                resp = await asyncio.wait_for(
-                    _client.aio.models.generate_content(
-                        model=model,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            system_instruction=system,
-                            response_mime_type="application/json",
-                            temperature=0.4,
-                            max_output_tokens=max_tokens,
-                        ),
-                    ),
-                    timeout=40,
-                )
-                data = _parse_json(resp.text)
-                if model != MODEL:
-                    log.info("%s served by fallback %s", kind, model)
-                return data, None, 0
-            except Exception as e:  # noqa: BLE001
-                last_err = e
-                log.warning("%s via %s failed: %r", kind, model, e)
-                if not _is_busy(e):
-                    break  # error อื่น (คีย์ผิด/โควตา) ไม่ต้องลองตัวถัดไป
-        return None, _friendly(last_err or RuntimeError("unknown")), 0
-
-
-def _deny():
-    return JSONResponse({"ok": False, "error": "รหัสเข้าใช้ไม่ถูกต้อง"}, status_code=401)
-
-
-@router.get("/insights.js")
-async def insights_js():
-    return FileResponse(BASE_DIR / "insights.js", media_type="application/javascript",
-                        headers={"Cache-Control": "no-cache"})
+def shape_recap(data) -> dict:
+    """จัดผลสรุปให้อยู่ในรูปเดียวเสมอ แม้โมเดลตอบไม่ครบ"""
+    data = data if isinstance(data, dict) else {}
+    points = []
+    for p in (data.get("points") if isinstance(data.get("points"), list) else [])[:6]:
+        if isinstance(p, dict):
+            h, d = clip(p.get("h"), 80), clip(p.get("d"), 300)
+        else:
+            h, d = "", clip(p, 300)
+        if h or d:
+            points.append({"h": h if d else "", "d": d or h})
+    details = data.get("details") if isinstance(data.get("details"), list) else []
+    return {
+        "title": clip(data.get("title"), 120),
+        "emoji": clip(data.get("emoji"), 12) or "🧾",
+        "kind": clip(data.get("kind"), 60),
+        "one_line": clip(data.get("one_line"), 400),
+        "points": points,
+        "so_what": clip(data.get("so_what"), 300),
+        "details": [clip(d, 300) for d in details[:8] if clip(d)],
+        "mood": clip(data.get("mood"), 240),
+        "terms": clip_terms(data.get("terms"), 5),
+    }
 
 
 @router.post("/api/insight")
 async def api_insight(req: InsightReq, x_access_token: str | None = Header(default=None)):
-    if not _auth_ok(x_access_token):
-        return _deny()
-    lang = req.lang if req.lang in OUT_LANG else "th"
-    src, tgt = _tail(req.src, 5000), _tail(req.tgt, 5000)
+    if not auth_ok(x_access_token):
+        return deny()
+    src, tgt = tail(req.src, 5000), tail(req.tgt, 5000)
     if len(src) + len(tgt) < 40:
         return {"ok": False, "error": "ข้อความยังน้อยเกินไป ฟังต่ออีกนิด"}
-    prev = json.dumps(req.prev, ensure_ascii=False)[:1500] if req.prev else "none"
-    prompt = f"PREVIOUS ANALYSIS:\n{prev}\n\nORIGINAL (latest part):\n{src or '(none)'}\n\nTRANSLATION:\n{tgt or '(none)'}"
-    data, err, retry = await _ask("insight", INSIGHT_SYSTEM.format(out_lang=OUT_LANG[lang]), prompt, 2048)
-    if err:
-        return {"ok": False, "error": err, "retry_after": retry}
-    try:
-        intensity = max(1, min(5, int(data.get("intensity") or 3)))
-    except (TypeError, ValueError):
-        intensity = 3
+    prev = json.dumps(req.prev, ensure_ascii=False)[:1500] if req.prev else ""
+    prompt = "\n\n".join([
+        f"PREVIOUS ANALYSIS:\n{prev or 'none (this is the first look, so changed must be false)'}",
+        f"EARLIER PART (already analysed, for continuity only):\n{tail(req.earlier, 1500) or '(none)'}",
+        f"HINTS:\n{clip(req.hint, 200) or '(none)'}",
+        f"NEW PART - ORIGINAL:\n{src or '(none)'}",
+        f"NEW PART - TRANSLATION:\n{tgt or '(none)'}",
+    ])
+    data, err, retry = await ask_json("insight", FAST_MODELS, INSIGHT_SYSTEM.format(out_lang=out_lang(req.lang)), prompt)
+    if err or not isinstance(data, dict):
+        return {"ok": False, "error": err or "โมเดลตอบผิดรูปแบบ", "retry_after": retry}
+    points = data.get("key_points") if isinstance(data.get("key_points"), list) else []
+    changed = data.get("changed")
     out = {
-        "content_type": _s(data.get("content_type"), 80),
-        "topic": _s(data.get("topic")),
-        "mood_emoji": _s(data.get("mood_emoji"), 16) or "💬",
-        "mood": _s(data.get("mood"), 120),
-        "intensity": intensity,
-        "tone": _s(data.get("tone"), 160),
-        "key_points": [_s(p) for p in (data.get("key_points") or [])[:3] if str(p or "").strip()],
-        "intent": _s(data.get("intent")),
-        "terms": _terms(data.get("terms"), 3),
-        "confidence": _s(data.get("confidence"), 10).lower() or "medium",
+        "changed": bool(req.prev) and (changed is True or str(changed).lower() == "true"),
+        "new_from": clip(data.get("new_from"), 120),
+        "language": clip(data.get("language"), 40),
+        "content_type": clip(data.get("content_type"), 80),
+        "topic": clip(data.get("topic")),
+        "mood_emoji": clip(data.get("mood_emoji"), 16) or "💬",
+        "mood": clip(data.get("mood"), 120),
+        "intensity": _intensity(data.get("intensity")),
+        "tone": clip(data.get("tone"), 160),
+        "key_points": [clip(p) for p in points[:3] if clip(p)],
+        "intent": clip(data.get("intent")),
+        "terms": clip_terms(data.get("terms"), 3),
+        "confidence": clip(data.get("confidence"), 10).lower() or "medium",
         "at": int(time.time()),
     }
     return {"ok": True, "data": out}
@@ -245,28 +201,36 @@ async def api_insight(req: InsightReq, x_access_token: str | None = Header(defau
 
 @router.post("/api/recap")
 async def api_recap(req: RecapReq, x_access_token: str | None = Header(default=None)):
-    if not _auth_ok(x_access_token):
-        return _deny()
-    lang = req.lang if req.lang in OUT_LANG else "th"
-    src, tgt = _tail(req.src, 40000), _tail(req.tgt, 40000)
+    if not auth_ok(x_access_token):
+        return deny()
+    src, tgt = tail(req.src, 40000), tail(req.tgt, 40000)
     if len(src) + len(tgt) < 80:
-        return {"ok": False, "error": "ยังมีเนื้อหาน้อยเกินไปสำหรับสรุปทั้งหมด"}
-    moods = " → ".join(_s(m, 16) for m in req.moods[-30:])
-    topics = " | ".join(_s(t, 120) for t in req.topics[-15:])
-    prompt = (f"MOODS SEEN: {moods or '-'}\nTOPICS SEEN: {topics or '-'}\n\n"
-              f"ORIGINAL TRANSCRIPT:\n{src or '(none)'}\n\nTRANSLATION:\n{tgt or '(none)'}")
-    data, err, retry = await _ask("recap", RECAP_SYSTEM.format(out_lang=OUT_LANG[lang]), prompt, 4096)
+        return {"ok": False, "error": "ยังฟังมาน้อยเกินไป ฟังต่ออีกนิดแล้วค่อยกดสรุป"}
+    topics = " | ".join(clip(t, 120) for t in req.topics[-12:])
+    prompt = (f"TOPICS NOTICED ALONG THE WAY: {topics or '-'}\n\nORIGINAL TRANSCRIPT:\n{src or '(none)'}\n\n"
+              f"TRANSLATION:\n{tgt or '(none)'}")
+    data, err, retry = await ask_json("recap", SMART_MODELS, RECAP_SYSTEM.format(out_lang=out_lang(req.lang)),
+                                      prompt, max_tokens=32768, timeout=60, wait_turn=30)
     if err:
         return {"ok": False, "error": err, "retry_after": retry}
-    out = {
-        "title": _s(data.get("title"), 140),
-        "content_type": _s(data.get("content_type"), 80),
-        "mood_emoji": _s(data.get("mood_emoji"), 16) or "📝",
-        "overview": _s(data.get("overview"), 900),
-        "key_points": [_s(p, 260) for p in (data.get("key_points") or [])[:7] if str(p or "").strip()],
-        "mood_journey": _s(data.get("mood_journey"), 400),
-        "intent": _s(data.get("intent"), 300),
-        "terms": _terms(data.get("terms"), 5),
-        "takeaway": _s(data.get("takeaway"), 260),
-    }
-    return {"ok": True, "data": out}
+    return {"ok": True, "data": shape_recap(data)}
+
+
+@router.post("/api/ask")
+async def api_ask(req: AskReq, x_access_token: str | None = Header(default=None)):
+    if not auth_ok(x_access_token):
+        return deny()
+    question = clip(req.question, 500)
+    if not question:
+        return {"ok": False, "error": "พิมพ์คำถามก่อน"}
+    src, tgt = tail(req.src, 20000), tail(req.tgt, 20000)
+    if len(src) + len(tgt) < 20:
+        return {"ok": False, "error": "ยังไม่มีเนื้อหาให้ถาม เริ่มฟังก่อน"}
+    prompt = (f"TOPIC: {clip(req.topic, 200) or '-'}\n\nORIGINAL TRANSCRIPT:\n{src or '(none)'}\n\n"
+              f"TRANSLATION:\n{tgt or '(none)'}\n\nQUESTION: {question}")
+    data, err, retry = await ask_json("ask", SMART_MODELS, ASK_SYSTEM.format(out_lang=out_lang(req.lang)),
+                                      prompt, max_tokens=8192, timeout=45, wait_turn=30)
+    if err:
+        return {"ok": False, "error": err, "retry_after": retry}
+    answer = str(data.get("answer") or "").strip()[:1500] if isinstance(data, dict) else ""
+    return {"ok": True, "answer": answer} if answer else {"ok": False, "error": "โมเดลไม่ได้ตอบ ลองถามใหม่"}
