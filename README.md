@@ -43,7 +43,7 @@
 **เปิดใช้ครั้งแรก**
 
 1. ใน repo นี้ กด **Settings → Pages**
-2. **Source** เลือก `Deploy from a branch` · **Branch** เลือก `main` และโฟลเดอร์ `/docs` → **Save**
+2. **Source** เลือก `Deploy from a branch` · **Branch** เลือก `main` → **Save** (โฟลเดอร์ `/ (root)` หรือ `/docs` ก็ได้ เข้าลิงก์เดียวกัน)
 3. รอ 1–2 นาที แล้วเปิด `https://<ชื่อ GitHub>.github.io/live-th/`
 4. ใส่ Gemini API key ในช่อง ⚙️ ตั้งค่า (ใส่ครั้งเดียวต่อเครื่อง) → กด **🎙️ เริ่มฟัง**
 
